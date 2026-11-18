@@ -41,3 +41,32 @@ Train with `python -m training.train_gan`. Trained generator weights are in
     curl -X POST http://127.0.0.1:8000/generate-image \
       -H "Content-Type: application/json" \
       -d '{"num_images": 16, "seed": 42}' --output digits.png
+## CIFAR-10 energy model and diffusion model (Assignment 4)
+
+`POST /generate-diffusion` and `POST /generate-ebm` each return a PNG grid of
+generated 32x32 CIFAR-10-style images.
+
+Both models are in `helper_lib/model.py` and returned by `get_model`:
+
+- `get_model("EBM")`: `EnergyModel`, four stride-2 convolutions with swish
+  down to 2x2, then two linear layers to one energy per image (low = realistic).
+  Trained by `train_ebm` in `helper_lib/trainer.py` with contrastive divergence:
+  energy pushed down on real images and up on samples drawn with Langevin
+  dynamics (`langevin_sample` in `helper_lib/generator.py`) from a replay buffer.
+- `get_model("Diffusion")`: `DiffusionModel`, a UNet that predicts the noise in
+  a noisy image, conditioned on a sinusoidal embedding of the noise variance,
+  with an offset cosine schedule and an EMA copy of the weights used for
+  generation. Trained by `train_diffusion` in `helper_lib/trainer.py`.
+  Generation runs reverse diffusion from Gaussian noise.
+
+Train with `python -m training.train_ebm` and `python -m training.train_diffusion`
+(both accept `--epochs`). Weights are in `app/weights/ebm_cifar10.pth` and
+`app/weights/diffusion_cifar10.pth`.
+
+    curl -X POST http://127.0.0.1:8000/generate-diffusion \
+      -H "Content-Type: application/json" \
+      -d '{"num_images": 16, "seed": 42, "diffusion_steps": 20}' --output diffusion.png
+
+    curl -X POST http://127.0.0.1:8000/generate-ebm \
+      -H "Content-Type: application/json" \
+      -d '{"num_images": 16, "seed": 42, "steps": 1000}' --output ebm.png

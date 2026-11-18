@@ -16,3 +16,6 @@ data/
 digits.png
 docker_digits.png
 grader_digits.png
+
+# training sample grids (Assignment 4)
+samples/

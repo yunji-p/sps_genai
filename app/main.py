@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .image_generator import DigitGenerator
+from .image_generator import DiffusionGenerator, DigitGenerator, EBMGenerator
 
 from app.bigram_model import BigramModel
 from app.embedding_model import EmbeddingModel
@@ -107,4 +107,49 @@ class DigitRequest(BaseModel):
 def generate_image(request: DigitRequest):
     """Generate handwritten digits with the trained GAN, returned as one PNG grid."""
     png = get_digit_generator().generate_png(request.num_images, request.seed)
+    return StreamingResponse(png, media_type="image/png")
+
+
+# ---------------------------------------------------------------------------
+# Assignment 4: CIFAR-10 energy model and diffusion model
+# ---------------------------------------------------------------------------
+
+_cifar_generators: dict = {}
+
+
+def get_cifar_generator(name: str):
+    """Load each model on first request so the app still boots if a weights file is missing."""
+    if name not in _cifar_generators:
+        cls = {"ebm": EBMGenerator, "diffusion": DiffusionGenerator}[name]
+        try:
+            _cifar_generators[name] = cls()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+    return _cifar_generators[name]
+
+
+class EBMRequest(BaseModel):
+    num_images: int = Field(16, ge=1, le=64, description="How many images to generate")
+    steps: int = Field(1000, ge=1, le=2000, description="Langevin steps from random noise")
+    seed: int | None = Field(None, description="Fix the seed for a reproducible image")
+
+
+class DiffusionRequest(BaseModel):
+    num_images: int = Field(16, ge=1, le=64, description="How many images to generate")
+    diffusion_steps: int = Field(20, ge=1, le=1000, description="Denoising steps")
+    seed: int | None = Field(None, description="Fix the seed for a reproducible image")
+
+
+@app.post("/generate-ebm")
+def generate_ebm(request: EBMRequest):
+    """CIFAR-10-style images from the energy model, returned as one PNG grid."""
+    png = get_cifar_generator("ebm").generate_png(request.num_images, request.steps, request.seed)
+    return StreamingResponse(png, media_type="image/png")
+
+
+@app.post("/generate-diffusion")
+def generate_diffusion(request: DiffusionRequest):
+    """CIFAR-10-style images from the diffusion model, returned as one PNG grid."""
+    png = get_cifar_generator("diffusion").generate_png(
+        request.num_images, request.diffusion_steps, request.seed)
     return StreamingResponse(png, media_type="image/png")

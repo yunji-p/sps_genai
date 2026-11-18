@@ -27,3 +27,47 @@ def generate_samples(model, device, num_samples=10):
     plt.show()
 
     return images
+
+
+# ---------------------------------------------------------------------------
+# Assignment 4
+# ---------------------------------------------------------------------------
+
+def langevin_sample(model, images, steps=60, step_size=10.0, noise_std=0.005):
+    """Walk images downhill on the energy landscape. Images live in [-1, 1]."""
+    model.eval()
+    images = images.detach()
+    for _ in range(steps):
+        with torch.no_grad():
+            images = (images + noise_std * torch.randn_like(images)).clamp(-1.0, 1.0)
+        images.requires_grad_(True)
+        energy = model(images)
+        grads, = torch.autograd.grad(energy, images, grad_outputs=torch.ones_like(energy))
+        with torch.no_grad():
+            images = (images - step_size * grads.clamp(-0.03, 0.03)).clamp(-1.0, 1.0)
+    return images.detach()
+
+
+def _show_grid(images, nrow=8):
+    from torchvision.utils import make_grid
+    grid = make_grid(images.cpu(), nrow=nrow, padding=2, pad_value=1.0)
+    plt.figure(figsize=(6, 6))
+    plt.imshow(grid.permute(1, 2, 0))
+    plt.axis("off")
+    plt.show()
+
+
+def generate_ebm_samples(model, device, num_samples=16, steps=1000, step_size=10.0, noise_std=0.005):
+    """Start from uniform noise and run Langevin dynamics, then plot."""
+    start = torch.rand(num_samples, 3, 32, 32, device=device) * 2 - 1
+    images = langevin_sample(model.to(device), start, steps, step_size, noise_std)
+    _show_grid((images + 1) / 2)
+    return images
+
+
+def generate_diffusion_samples(model, device, num_samples=16, diffusion_steps=20):
+    """Start from Gaussian noise and denoise step by step, then plot."""
+    model.to(device).eval()
+    images = model.generate(num_samples, diffusion_steps)    # already in [0, 1]
+    _show_grid(images)
+    return images
