@@ -3,6 +3,8 @@ import math
 import matplotlib.pyplot as plt
 import torch
 
+from helper_lib.text_data import tokenize
+
 
 def generate_samples(model, device, num_samples=10):
     """Sample latent points, run the generator, and plot the images on a grid."""
@@ -71,3 +73,41 @@ def generate_diffusion_samples(model, device, num_samples=16, diffusion_steps=20
     images = model.generate(num_samples, diffusion_steps)    # already in [0, 1]
     _show_grid(images)
     return images
+
+
+# ---------------------------------------------------------------------------
+# Assignment 5: text generation with the GPT (Module 8 practical, Section 11)
+# ---------------------------------------------------------------------------
+
+
+@torch.no_grad()
+def generate_answer(model, vocab, inv_vocab, prompt, max_new_tokens=None, temperature=1.0,
+                    stop_phrase=None, device="cpu"):
+    """Sample one word at a time after `prompt`, never <PAD>/<UNK>.
+
+    Stops at `max_new_tokens`, when prompt + answer fill the 30-word context, or right
+    after `stop_phrase` (a list of words) is completed. Returns the answer words only.
+    """
+    model.to(device).eval()
+    tokens = [vocab.get(w, vocab["<UNK>"]) for w in tokenize(prompt)]
+    if not tokens:
+        raise ValueError("Prompt produced no tokens.")
+    room = model.max_len - len(tokens)
+    if room <= 0:
+        raise ValueError(f"Prompt must be shorter than {model.max_len} words.")
+    max_new_tokens = room if max_new_tokens is None else min(max_new_tokens, room)
+
+    answer = []
+    for _ in range(max_new_tokens):
+        x = torch.tensor([tokens], dtype=torch.long, device=device)
+        logits, _ = model(x)
+        logits = logits[0, -1].clone()
+        logits[vocab["<PAD>"]] = float("-inf")
+        logits[vocab["<UNK>"]] = float("-inf")
+        probs = torch.softmax(logits / max(temperature, 1e-6), dim=-1)
+        next_id = torch.multinomial(probs, 1).item()
+        tokens.append(next_id)
+        answer.append(inv_vocab[next_id])
+        if stop_phrase and answer[-len(stop_phrase):] == list(stop_phrase):
+            break
+    return answer

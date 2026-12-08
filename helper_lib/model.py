@@ -274,12 +274,86 @@ class DiffusionModel(nn.Module):
         return self.network(noisy_images, noise_variances)
 
 
+# ---------------------------------------------------------------------------
+# Assignment 5: GPT from the Module 8 practical (Module_8_Practical_GPT.ipynb)
+# ---------------------------------------------------------------------------
+
+def causal_attention_mask(n_dest, n_src, device):
+    """True where attention is ALLOWED (query i may look at key j iff j <= i)."""
+    i = torch.arange(n_dest, device=device).unsqueeze(1)
+    j = torch.arange(n_src, device=device).unsqueeze(0)
+    return i >= j
+
+
+class TokenAndPositionEmbedding(nn.Module):
+    """Word vector (what) plus learned position vector (where), added together."""
+
+    def __init__(self, max_len, vocab_size, embed_dim):
+        super().__init__()
+        self.token_emb = nn.Embedding(vocab_size, embed_dim)
+        self.pos_emb = nn.Embedding(max_len, embed_dim)
+
+    def forward(self, x):
+        positions = torch.arange(x.size(1), device=x.device).unsqueeze(0)
+        return self.token_emb(x) + self.pos_emb(positions)
+
+
+class TransformerBlock(nn.Module):
+    """Masked multi-head attention and a feed-forward net, each with residual + LayerNorm."""
+
+    def __init__(self, num_heads, embed_dim, ff_dim, dropout_rate=0.1):
+        super().__init__()
+        self.attn = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout_rate,
+                                          batch_first=True)
+        self.ln_1 = nn.LayerNorm(embed_dim)
+        self.dropout_1 = nn.Dropout(dropout_rate)
+        self.ffn = nn.Sequential(
+            nn.Linear(embed_dim, ff_dim),
+            nn.ReLU(),
+            nn.Linear(ff_dim, embed_dim),
+            nn.Dropout(dropout_rate),
+        )
+        self.ln_2 = nn.LayerNorm(embed_dim)
+
+    def forward(self, x):
+        seq_len = x.size(1)
+        allowed = causal_attention_mask(seq_len, seq_len, x.device)
+        # nn.MultiheadAttention wants the opposite polarity: True means "block this"
+        attn_output, attn_weights = self.attn(x, x, x, attn_mask=~allowed,
+                                              need_weights=True, average_attn_weights=True)
+        x = self.ln_1(x + self.dropout_1(attn_output))
+        x = self.ln_2(x + self.ffn(x))
+        return x, attn_weights
+
+
+class GPT(nn.Module):
+    """Decoder-only Transformer: (B, L) token ids to (B, L, vocab_size) next-word logits.
+
+    Defaults match the practical: 30-word context, 10,000-word vocabulary,
+    embed 256, 8 heads, feed-forward 512, one block (5,664,784 parameters).
+    """
+
+    def __init__(self, max_len=30, vocab_size=10_000, embed_dim=256, num_heads=8, ff_dim=512):
+        super().__init__()
+        self.max_len = max_len
+        self.embed = TokenAndPositionEmbedding(max_len, vocab_size, embed_dim)
+        self.transformer = TransformerBlock(num_heads, embed_dim, ff_dim)
+        self.lm_head = nn.Linear(embed_dim, vocab_size)
+
+    def forward(self, x):
+        x = self.embed(x)                      # (B, L) -> (B, L, D)
+        x, attn_weights = self.transformer(x)  # (B, L, D)
+        logits = self.lm_head(x)               # (B, L, vocab_size)
+        return logits, attn_weights
+
+
 def get_model(model_name):
     """Return a model instance by name."""
     models = {
         "GAN": GAN,
         "EBM": EnergyModel,
         "Diffusion": DiffusionModel,
+        "GPT": GPT,
     }
     if model_name not in models:
         raise ValueError(

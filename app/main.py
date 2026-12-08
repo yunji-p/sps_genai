@@ -153,3 +153,45 @@ def generate_diffusion(request: DiffusionRequest):
     png = get_cifar_generator("diffusion").generate_png(
         request.num_images, request.diffusion_steps, request.seed)
     return StreamingResponse(png, media_type="image/png")
+
+
+# ---------------------------------------------------------------------------
+# Assignment 5: GPT post-trained with RL to answer in a fixed format
+# ---------------------------------------------------------------------------
+
+from typing import Literal
+
+from app.text_answerer import GPTAnswerer
+from helper_lib.text_data import tokenize
+
+_answerers: dict = {}
+
+
+def get_answerer(variant: str) -> GPTAnswerer:
+    """Load each GPT on first request so the app still boots if a weights file is missing."""
+    if variant not in _answerers:
+        try:
+            _answerers[variant] = GPTAnswerer(variant)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+    return _answerers[variant]
+
+
+class AnswerRequest(BaseModel):
+    question: str = Field(..., min_length=1, description="Lowercase words work best; punctuation is ignored")
+    model: Literal["rl", "base"] = Field("rl", description="'rl' = post-trained, 'base' = before RL")
+    temperature: float = Field(1.0, gt=0, le=2.0, description="Sampling temperature")
+    seed: int | None = Field(None, description="Fix the seed for a reproducible answer")
+
+
+@app.post("/answer")
+def answer_question(request: AnswerRequest):
+    """Answer with the GPT. The RL model opens with 'that is a great question' and
+    closes with 'let me know if you have any other questions'."""
+    # 30-word context = question + 5 opening + at least 3 body + 9 closing words
+    if not tokenize(request.question):
+        raise HTTPException(status_code=400, detail="Question has no words.")
+    if len(tokenize(request.question)) > 13:
+        raise HTTPException(status_code=400, detail="Question must be 13 words or fewer.")
+    result = get_answerer(request.model).answer(request.question, request.temperature, request.seed)
+    return {"question": request.question, "model": request.model, **result}
